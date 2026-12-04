@@ -27,11 +27,20 @@ def seed_defaults():
             if not db.query(Role).filter(Role.name == name).first():
                 db.add(Role(name=name, description=desc))
         db.flush()
-        if not db.query(User).filter(User.username == "admin").first():
-            role = db.query(Role).filter(Role.name == "SUPER_ADMIN").first()
-            db.add(User(full_name="System Administrator", username="admin",
-                        password_hash=hash_password("Admin@12345"), role_id=role.id, is_active=True))
-            log.warning("Default admin created (admin / Admin@12345). Change this password now.")
+
+        super_role = db.query(Role).filter(Role.name == "SUPER_ADMIN").first()
+        has_admin = db.query(User).filter(User.role_id == super_role.id).first()
+
+        if not has_admin:
+            if len(settings.ADMIN_PASSWORD) < 12:
+                log.error("No super admin exists and ADMIN_PASSWORD is missing or "
+                          "shorter than 12 characters. Skipping admin creation.")
+            else:
+                db.add(User(full_name="System Administrator",
+                            username=settings.ADMIN_USERNAME,
+                            password_hash=hash_password(settings.ADMIN_PASSWORD),
+                            role_id=super_role.id, is_active=True))
+                log.warning("Initial super admin '%s' created.", settings.ADMIN_USERNAME)
         db.commit()
     except SQLAlchemyError:
         db.rollback()
