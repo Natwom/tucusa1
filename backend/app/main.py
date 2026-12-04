@@ -50,13 +50,27 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="TUCUSA Voter Verification & Ballot Issuance System",
               version="1.0.0", lifespan=lifespan)
 
+
+def _parse_origins(raw: str) -> list[str]:
+    # Browsers send the Origin header without a trailing slash, so strip it.
+    return [o.strip().rstrip("/") for o in (raw or "").split(",") if o.strip()]
+
+
+ALLOWED_ORIGINS = _parse_origins(settings.CORS_ORIGINS)
+log.warning("CORS allowed origins: %s", ALLOWED_ORIGINS)
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[o.strip() for o in settings.CORS_ORIGINS.split(",") if o.strip()],
+    allow_origins=ALLOWED_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.get("/")
+def root():
+    return {"status": "ok", "service": "TUCUSA API"}
 
 
 @app.get("/health")

@@ -1,7 +1,9 @@
 import axios from 'axios'
 
-// Falls back to the local backend if frontend/.env has no VITE_API_URL.
-const api = axios.create({ baseURL: import.meta.env.VITE_API_URL || 'http://localhost:8000' })
+// Strip any trailing slash so "https://x.com/" + "/auth/login" doesn't become "//auth/login".
+const baseURL = (import.meta.env.VITE_API_URL || 'http://localhost:8000').replace(/\/+$/, '')
+
+const api = axios.create({ baseURL })
 
 api.interceptors.request.use((config) => {
   const token = localStorage.getItem('tucusa_token')
@@ -27,7 +29,7 @@ export function errMsg(err, fallback = 'Something went wrong.') {
   if (Array.isArray(d)) return d.map((x) => x.msg).join(' ')
   if (err?.response?.data?.message) return err.response.data.message
   if (err?.message === 'Network Error')
-    return 'Cannot reach the server. Check that the backend is running and VITE_API_URL is correct.'
+    return `Cannot reach the server at ${baseURL}. Check that the backend is awake and VITE_API_URL / CORS_ORIGINS are correct.`
   return fallback
 }
 
