@@ -94,41 +94,68 @@ def get_or_create_sub_county(db: Session, clerk, name: str) -> SubCounty:
     return sub
 
 
+def voters_to_out(db: Session, voters, include_conflict: bool = False) -> list[dict]:
+    """Serialises many voters with a fixed number of queries (about 5), instead of 4-6 queries
+    per voter. include_conflict adds the clashing record's details. Only pass True for
+    supervisor/admin views, so clerks never see another student's details."""
+    voters = list(voters)
+    if not voters:
+        return []
+    voter_ids = [v.id for v in voters]
+
+    others: dict[int, Voter] = {}
+    if include_conflict:
+        other_ids = list({v.conflict_voter_id for v in voters if v.conflict_voter_id})
+        if other_ids:
+            others = {o.id: o for o in db.query(Voter).filter(Voter.id.in_(other_ids)).all()}
+
+    inst_ids = list({v.institution_id for v in voters} | {o.institution_id for o in others.values()})
+    institutions = {row.id: row.institution_name
+                    for row in db.query(Institution.id, Institution.institution_name)
+                    .filter(Institution.id.in_(inst_ids)).all()}
+    sub_ids = list({v.sub_county_id for v in voters})
+    sub_counties = {row.id: row.name
+                    for row in db.query(SubCounty.id, SubCounty.name)
+                    .filter(SubCounty.id.in_(sub_ids)).all()}
+    clerk_ids = list({v.registered_by for v in voters})
+    clerks = {row.id: row.full_name
+              for row in db.query(User.id, User.full_name).filter(User.id.in_(clerk_ids)).all()}
+    issued_ids = {row.voter_id for row in db.query(BallotIssuance.voter_id).filter(
+        BallotIssuance.voter_id.in_(voter_ids),
+        BallotIssuance.issuance_status == "ISSUED").all()}
+
+    result = []
+    for v in voters:
+        out = {
+            "id": v.id,
+            "voter_reference": v.voter_reference,
+            "full_name": v.full_name,
+            "institution": institutions.get(v.institution_id),
+            "admission_number": v.admission_number,
+            "sub_county": sub_counties.get(v.sub_county_id),
+            "registration_status": v.registration_status,
+            "verification_status": v.verification_status,
+            "registered_by": clerks.get(v.registered_by),
+            "created_at": v.created_at,
+            "ballot_issued": v.id in issued_ids,
+        }
+        if include_conflict and v.conflict_voter_id:
+            other = others.get(v.conflict_voter_id)
+            out["conflict_reason"] = v.conflict_reason
+            out["conflict_with"] = {
+                "voter_reference": other.voter_reference,
+                "full_name": other.full_name,
+                "institution": institutions.get(other.institution_id),
+                "admission_number": other.admission_number,
+                "verification_status": other.verification_status,
+            } if other else None
+        result.append(out)
+    return result
+
+
 def voter_to_out(db: Session, voter: Voter, include_conflict: bool = False):
-    """include_conflict adds the clashing record's details. Only pass True for supervisor/admin
-    views, so clerks never see another student's details."""
-    issued = db.query(BallotIssuance).filter(
-        BallotIssuance.voter_id == voter.id,
-        BallotIssuance.issuance_status == "ISSUED"
-    ).first() is not None
-    inst = db.get(Institution, voter.institution_id)
-    sub = db.get(SubCounty, voter.sub_county_id)
-    clerk = db.get(User, voter.registered_by)
-    out = {
-        "id": voter.id,
-        "voter_reference": voter.voter_reference,
-        "full_name": voter.full_name,
-        "institution": inst.institution_name if inst else None,
-        "admission_number": voter.admission_number,
-        "sub_county": sub.name if sub else None,
-        "registration_status": voter.registration_status,
-        "verification_status": voter.verification_status,
-        "registered_by": clerk.full_name if clerk else None,
-        "created_at": voter.created_at,
-        "ballot_issued": issued,
-    }
-    if include_conflict and voter.conflict_voter_id:
-        other = db.get(Voter, voter.conflict_voter_id)
-        other_inst = db.get(Institution, other.institution_id) if other else None
-        out["conflict_reason"] = voter.conflict_reason
-        out["conflict_with"] = {
-            "voter_reference": other.voter_reference,
-            "full_name": other.full_name,
-            "institution": other_inst.institution_name if other_inst else None,
-            "admission_number": other.admission_number,
-            "verification_status": other.verification_status,
-        } if other else None
-    return out
+    """Single-voter version (same output as before)."""
+    return voters_to_out(db, [voter], include_conflict)[0]
 
 
 def _describe_conflict(db: Session, other: Voter, full_name: str, institution: Institution,
@@ -233,7 +260,7 @@ def search_voters(db: Session, q: str):
         Voter.admission_number.ilike(like),
         Voter.voter_reference.ilike(like)
     )).order_by(Voter.created_at.desc()).limit(50).all()
-    return [voter_to_out(db, v) for v in voters]
+    return voters_to_out(db, voters)
 
 
 def list_voters(db: Session, q: str = "", status: str | None = None,
@@ -253,7 +280,7 @@ def list_voters(db: Session, q: str = "", status: str | None = None,
     if registered_by:
         query = query.filter(Voter.registered_by == registered_by)
     rows = query.order_by(Voter.created_at.desc(), Voter.id.desc()).offset(offset).limit(limit).all()
-    return [voter_to_out(db, v) for v in rows]
+    return voters_to_out(db, rows)
 
 
 def decide_voter(db: Session, reviewer, voter_id: int, decision: str, reason, allowed_from: tuple):

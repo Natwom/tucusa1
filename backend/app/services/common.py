@@ -1,6 +1,6 @@
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
-from sqlalchemy import func
+from sqlalchemy import case, func
 from sqlalchemy.orm import Session
 
 from app.models import AuditLog, BallotIssuance, User, Voter
@@ -33,21 +33,27 @@ def audit_to_out(a: AuditLog) -> dict:
 
 
 def voter_stats(db: Session) -> dict:
-    def count(*filters):
-        return db.query(func.count(Voter.id)).filter(*filters).scalar() or 0
-
-    approved_waiting = count(Voter.verification_status == "APPROVED")
-    already_issued = count(Voter.verification_status == "BALLOT ISSUED")
+    """All voter counters in 2 queries (was 7): one conditional-count query over voters,
+    one count over issued ballots."""
+    status = Voter.verification_status
+    total, approved_waiting, already_issued, pending, rejected, flagged = db.query(
+        func.count(Voter.id),
+        func.count(case((status == "APPROVED", 1))),
+        func.count(case((status == "BALLOT ISSUED", 1))),
+        func.count(case((status == "PENDING_REVIEW", 1))),
+        func.count(case((status == "REJECTED", 1))),
+        func.count(case((Voter.registration_status == "FLAGGED", 1))),
+    ).one()
     issued_rows = db.query(func.count(BallotIssuance.id)).filter(
         BallotIssuance.issuance_status == "ISSUED").scalar() or 0
     return {
-        "total_registered": count(),
-        "approved": approved_waiting + already_issued,
-        "pending_review": count(Voter.verification_status == "PENDING_REVIEW"),
-        "rejected": count(Voter.verification_status == "REJECTED"),
-        "flagged": count(Voter.registration_status == "FLAGGED"),
+        "total_registered": total or 0,
+        "approved": (approved_waiting or 0) + (already_issued or 0),
+        "pending_review": pending or 0,
+        "rejected": rejected or 0,
+        "flagged": flagged or 0,
         "ballot_issued": issued_rows,
-        "approved_awaiting_ballot": approved_waiting,
+        "approved_awaiting_ballot": approved_waiting or 0,
     }
 
 

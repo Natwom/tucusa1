@@ -1,7 +1,8 @@
-from datetime import date, datetime, time, timedelta
+import time
+from datetime import date, datetime, time as dtime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func
+from sqlalchemy import case, func, select, text
 from sqlalchemy.orm import Session, contains_eager
 
 from app.audit.service import log_action
@@ -20,6 +21,19 @@ admin_only = require_role("SUPER_ADMIN")
 
 VALID_ROLES = ("SUPER_ADMIN", "ELECTION_SUPERVISOR", "CLERK")
 VALID_ELECTION_STATUS = ("SETUP", "ACTIVE", "CLOSED")
+
+# Short in-memory cache for the dashboard numbers (same for every admin).
+_STATS_TTL_SECONDS = 20
+_stats_cache: dict = {"at": 0.0, "data": None}
+
+
+# ------------------------------------------------------------------ health
+# Public and cheap. Used by the frontend to wake a sleeping server and by an
+# uptime pinger to keep it awake.
+@router.get("/health")
+def health(db: Session = Depends(get_db)):
+    db.execute(text("SELECT 1"))
+    return {"status": "ok"}
 
 
 # ------------------------------------------------------------------ users
@@ -52,6 +66,7 @@ def create_user(body: UserCreate, db: Session = Depends(get_db), admin: User = D
                new={"username": username, "role": role_name})
     db.commit()
     db.refresh(user)
+    _stats_cache["data"] = None
     return user_to_out(user)
 
 
@@ -67,6 +82,7 @@ def _set_active(db: Session, admin: User, user_id: int, active: bool) -> dict:
                previous={"is_active": previous}, new={"is_active": active})
     db.commit()
     db.refresh(user)
+    _stats_cache["data"] = None
     return user_to_out(user)
 
 
@@ -131,6 +147,7 @@ def create_institution(body: InstitutionIn, db: Session = Depends(get_db),
                new={"name": name, "code": code})
     db.commit()
     db.refresh(inst)
+    _stats_cache["data"] = None
     return inst
 
 
@@ -168,6 +185,7 @@ def create_sub_county(body: SubCountyIn, db: Session = Depends(get_db),
     log_action(db, admin.id, "SUB_COUNTY_CREATED", "sub_county", sub.id, new={"name": name})
     db.commit()
     db.refresh(sub)
+    _stats_cache["data"] = None
     return sub
 
 
@@ -216,6 +234,7 @@ def save_election(body: ElectionSettings, db: Session = Depends(get_db),
                previous=previous, new=_election_out(election))
     db.commit()
     db.refresh(election)
+    _stats_cache["data"] = None  # the election banner must update immediately
     return _election_out(election)
 
 
@@ -286,37 +305,42 @@ def _daily_counts(db: Session, column, days: int, *filters):
     start = date.today() - timedelta(days=days - 1)
     day = func.date(column)
     rows = (db.query(day, func.count())
-            .filter(column >= datetime.combine(start, time.min), *filters)
+            .filter(column >= datetime.combine(start, dtime.min), *filters)
             .group_by(day).all())
     by_day = {str(d): n for d, n in rows}
     labels = [(start + timedelta(days=i)).isoformat() for i in range(days)]
     return labels, [by_day.get(label, 0) for label in labels]
 
 
-@router.get("/stats")
-def stats(db: Session = Depends(get_db), _: User = Depends(admin_only)):
+def _build_stats(db: Session) -> dict:
     data = voter_stats(db)
 
-    # users
-    role_rows = (db.query(Role.name, func.count(User.id))
+    # users: one query gives totals and active counts per role
+    role_rows = (db.query(Role.name, func.count(User.id),
+                          func.sum(case((User.is_active.is_(True), 1), else_=0)))
                  .select_from(User).join(Role, User.role_id == Role.id)
                  .group_by(Role.name).all())
-    by_role = {name: n for name, n in role_rows}
-    active_clerks = (db.query(func.count(User.id)).select_from(User)
-                     .join(Role, User.role_id == Role.id)
-                     .filter(Role.name == "CLERK", User.is_active.is_(True)).scalar() or 0)
-    total_users = db.query(func.count(User.id)).scalar() or 0
+    by_role = {name: int(total) for name, total, _ in role_rows}
+    active_by_role = {name: int(active or 0) for name, _, active in role_rows}
+    total_users = sum(by_role.values())
+
+    # institutions + sub-counties: one query
+    n_institutions, n_sub_counties = db.query(
+        select(func.count(Institution.id)).scalar_subquery(),
+        select(func.count(SubCounty.id)).scalar_subquery(),
+    ).one()
+
     data.update({
         "total_users": total_users,
         "users_total": total_users,
-        "users_active": db.query(func.count(User.id)).filter(User.is_active.is_(True)).scalar() or 0,
-        "active_clerks": active_clerks,
+        "users_active": sum(active_by_role.values()),
+        "active_clerks": active_by_role.get("CLERK", 0),
         "clerks": by_role.get("CLERK", 0),
         "supervisors": by_role.get("ELECTION_SUPERVISOR", 0),
         "admins": by_role.get("SUPER_ADMIN", 0),
         "users_by_role": by_role,
-        "institutions": db.query(func.count(Institution.id)).scalar() or 0,
-        "sub_counties": db.query(func.count(SubCounty.id)).scalar() or 0,
+        "institutions": n_institutions or 0,
+        "sub_counties": n_sub_counties or 0,
     })
 
     # trend: last 14 days
@@ -342,4 +366,17 @@ def stats(db: Session = Depends(get_db), _: User = Depends(admin_only)):
     data["recent_activity"] = [audit_to_out(a) for a in recent]
 
     data["election"] = _election_out(_current_election(db))
+    return data
+
+
+@router.get("/stats")
+def stats(refresh: bool = Query(False), db: Session = Depends(get_db),
+          _: User = Depends(admin_only)):
+    now = time.monotonic()
+    if (not refresh and _stats_cache["data"] is not None
+            and now - _stats_cache["at"] < _STATS_TTL_SECONDS):
+        return _stats_cache["data"]
+    data = _build_stats(db)
+    _stats_cache["data"] = data
+    _stats_cache["at"] = now
     return data

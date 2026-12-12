@@ -24,7 +24,8 @@ class User(Base):
     locked_until = Column(DateTime, nullable=True)
     created_at = Column(DateTime, server_default=func.now())
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
-    role = relationship("Role")
+    # joined: the role is fetched in the same query as the user (every request needs it)
+    role = relationship("Role", lazy="joined")
 
 
 class Institution(Base):
@@ -65,6 +66,11 @@ class Voter(Base):
         UniqueConstraint("institution_id", "admission_number", name="uq_voter_institution_admission"),
         Index("ix_voters_name", "full_name"),
         Index("ix_voters_status", "verification_status"),
+        Index("ix_voters_institution_id", "institution_id"),
+        Index("ix_voters_sub_county_id", "sub_county_id"),
+        Index("ix_voters_registered_by", "registered_by"),
+        Index("ix_voters_created_at", "created_at"),
+        Index("ix_voters_registration_status", "registration_status"),
     )
     id = Column(Integer, primary_key=True)
     voter_reference = Column(String(30), unique=True, nullable=False, index=True)
@@ -97,6 +103,9 @@ class VoterIdentityReference(Base):
 
 class VerificationRecord(Base):
     __tablename__ = "verification_records"
+    __table_args__ = (
+        Index("ix_verification_records_voter_id", "voter_id"),
+    )
     id = Column(Integer, primary_key=True)
     voter_id = Column(Integer, ForeignKey("voters.id"), nullable=False)
     reviewed_by = Column(Integer, ForeignKey("users.id"), nullable=False)
@@ -111,6 +120,9 @@ class BallotIssuance(Base):
         # Only ONE active (ISSUED) issuance per voter - enforced at DB level
         Index("uq_one_active_issuance", "voter_id", unique=True,
               postgresql_where=text("issuance_status = 'ISSUED'")),
+        Index("ix_ballot_issuance_issued_at", "issued_at"),
+        Index("ix_ballot_issuance_status", "issuance_status"),
+        Index("ix_ballot_issuance_issued_by", "issued_by"),
     )
     id = Column(Integer, primary_key=True)
     voter_id = Column(Integer, ForeignKey("voters.id"), nullable=False)
@@ -123,6 +135,9 @@ class BallotIssuance(Base):
 
 class BallotIssuanceItem(Base):
     __tablename__ = "ballot_issuance_items"
+    __table_args__ = (
+        Index("ix_ballot_issuance_items_ballot_issuance_id", "ballot_issuance_id"),
+    )
     id = Column(Integer, primary_key=True)
     ballot_issuance_id = Column(Integer, ForeignKey("ballot_issuance.id"), nullable=False)
     position_id = Column(Integer, ForeignKey("candidates_or_positions.id"), nullable=False)
@@ -133,6 +148,9 @@ class BallotIssuanceItem(Base):
 
 class AuditLog(Base):
     __tablename__ = "audit_logs"
+    __table_args__ = (
+        Index("ix_audit_logs_user_id", "user_id"),
+    )
     id = Column(Integer, primary_key=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     action = Column(String(100), nullable=False)
