@@ -1,7 +1,8 @@
 import { NavLink, useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
+import { Logo, Watermark } from '../components/Logo'
 import {
-  LogOut, Vote, LayoutDashboard, Users, Settings, ScrollText, FileText,
+  LogOut, LayoutDashboard, Users, Settings, ScrollText, FileText,
   ClipboardCheck, UserPlus, Search, Activity, GraduationCap,
 } from 'lucide-react'
 
@@ -42,13 +43,14 @@ export default function DashboardLayout({ children }) {
   const initials = (user.full_name || '?').split(' ').map((p) => p[0]).slice(0, 2).join('').toUpperCase()
 
   return (
-    <div className="min-h-screen flex bg-slate-50">
-      <aside className="w-64 shrink-0 bg-slate-900 text-white flex flex-col sticky top-0 h-screen">
-        <div className="p-5 flex items-center gap-3 border-b border-slate-800">
-          <span className="w-9 h-9 rounded-lg bg-blue-600 grid place-items-center"><Vote className="w-5 h-5" /></span>
+    <div className="min-h-screen flex page-bg">
+      {/* Sidebar */}
+      <aside className="relative z-20 w-64 shrink-0 bg-gradient-to-b from-brand-950 via-brand-900 to-slate-950 text-white flex flex-col sticky top-0 h-screen shadow-xl">
+        <div className="p-5 flex items-center gap-3 border-b border-white/10">
+          <Logo size={44} className="ring-2 ring-white/20" />
           <div>
-            <p className="font-bold leading-tight">TUCUSA</p>
-            <p className="text-[11px] text-slate-400 leading-tight">Voter verification</p>
+            <p className="font-bold tracking-wide leading-tight">TUCUSA</p>
+            <p className="text-[11px] text-brand-200 leading-tight">Voter verification</p>
           </div>
         </div>
 
@@ -57,27 +59,33 @@ export default function DashboardLayout({ children }) {
             <NavLink key={path} to={path} end={path.split('/').length <= 2}
                      className={({ isActive }) =>
                        `flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition ${
-                         isActive ? 'bg-blue-600 text-white shadow' : 'text-slate-300 hover:bg-slate-800 hover:text-white'}`}>
+                         isActive
+                           ? 'bg-brand-600 text-white shadow-md shadow-brand-950/40'
+                           : 'text-brand-100/80 hover:bg-white/10 hover:text-white'}`}>
               <Icon className="w-4 h-4" /> {label}
             </NavLink>
           ))}
         </nav>
 
-        <div className="p-4 border-t border-slate-800">
+        <div className="p-4 border-t border-white/10">
           <div className="flex items-center gap-3 mb-3">
-            <span className="w-9 h-9 rounded-full bg-slate-700 grid place-items-center text-xs font-bold">{initials}</span>
+            <span className="w-9 h-9 rounded-full bg-brand-700 ring-1 ring-white/20 grid place-items-center text-xs font-bold">{initials}</span>
             <div className="min-w-0">
               <p className="text-sm font-medium truncate">{user.full_name}</p>
-              <p className="text-xs text-slate-400">{ROLE_LABEL[user.role] || user.role.replace(/_/g, ' ')}</p>
+              <p className="text-xs text-brand-200">{ROLE_LABEL[user.role] || user.role.replace(/_/g, ' ')}</p>
             </div>
           </div>
           <button onClick={handleLogout}
-                  className="flex items-center gap-2 text-sm text-slate-300 hover:text-white">
+                  className="flex items-center gap-2 text-sm text-brand-100/80 hover:text-white transition">
             <LogOut className="w-4 h-4" /> Logout
           </button>
         </div>
       </aside>
-      <main className="flex-1 min-w-0 p-6 lg:p-8 overflow-auto">{children}</main>
+
+      {/* Faint emblem behind every page */}
+      <Watermark className="fixed -bottom-28 -right-28 z-0 w-[34rem] opacity-[0.05]" />
+
+      <main className="relative z-10 flex-1 min-w-0 p-6 lg:p-8 overflow-auto">{children}</main>
     </div>
   )
 }

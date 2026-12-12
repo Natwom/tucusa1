@@ -2,4 +2,11 @@
 @tailwind components;
 @tailwind utilities;
 
-body { @apply bg-slate-100 text-slate-800; }
+body { @apply bg-slate-100 text-slate-800 antialiased; }
+
+@layer components {
+  /* Soft page background used behind every screen */
+  .page-bg {
+    @apply bg-gradient-to-br from-slate-50 via-white to-brand-50;
+  }
+}
