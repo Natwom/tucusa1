@@ -4,11 +4,37 @@ import api from '../api/client'
 const AuthContext = createContext(null)
 export const useAuth = () => useContext(AuthContext)
 
-export function AuthProvider({ children }) {
-  const [user, setUser] = useState(() => {
+// Reads the "exp" claim from a JWT locally (no network call).
+function tokenExpiry(token) {
+  try {
+    const payload = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')
+    return JSON.parse(atob(payload)).exp || null
+  } catch {
+    return null
+  }
+}
+
+function readStoredUser() {
+  try {
     const raw = localStorage.getItem('tucusa_user')
-    return raw ? JSON.parse(raw) : null
-  })
+    if (!raw) return null
+    const u = JSON.parse(raw)
+    if (!u?.token) return null
+    const exp = tokenExpiry(u.token)
+    if (exp && exp * 1000 <= Date.now()) {
+      localStorage.clear()
+      sessionStorage.clear()
+      return null
+    }
+    return u
+  } catch {
+    localStorage.clear()
+    return null
+  }
+}
+
+export function AuthProvider({ children }) {
+  const [user, setUser] = useState(readStoredUser)
 
   const login = async (username, password) => {
     const res = await api.post('/api/auth/login', { username, password })
@@ -20,9 +46,16 @@ export function AuthProvider({ children }) {
   }
 
   const logout = async () => {
-    try { await api.post('/api/auth/logout') } catch (e) { /* session already gone */ }
+    const token = user?.token
+    // Clear locally first so logout is instant even if the server is slow.
     localStorage.clear()
+    sessionStorage.clear()
     setUser(null)
+    if (token) {
+      api.post('/api/auth/logout', null, { headers: { Authorization: `Bearer ${token}` } }).catch(() => {
+        /* session already gone */
+      })
+    }
   }
 
   return <AuthContext.Provider value={{ user, login, logout }}>{children}</AuthContext.Provider>

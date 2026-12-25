@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
   Users, UserCheck, ShieldCheck, GraduationCap, BadgeCheck, Clock, Flag, Vote,
-  RefreshCw, CalendarDays, Activity, AlertTriangle, Inbox, Landmark,
+  RefreshCw, CalendarDays, Activity, AlertTriangle, Inbox, Landmark, Server,
 } from 'lucide-react'
 import api, { errMsg } from '../../api/client'
 import StatCard from '../../components/StatCard'
 import { ChartCard, DonutChart, BarList, TrendChart } from '../../components/Charts'
 import DashboardLayout from '../../layouts/DashboardLayout'
+
+const CACHE_KEY = 'tucusa_admin_stats'
 
 const STATUS_STYLE = {
   SETUP: { pill: 'bg-slate-100 text-slate-700 ring-slate-200', dot: 'bg-slate-400' },
@@ -27,12 +29,17 @@ const formatDateTime = (d) =>
 const formatTime = (d) =>
   d ? d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) : ''
 
-function Skeleton({ className = '' }) {
-  return <div className={`animate-pulse rounded-lg bg-slate-100 ${className}`} />
+function readCache() {
+  try {
+    const c = JSON.parse(sessionStorage.getItem(CACHE_KEY))
+    return c?.data ? { data: c.data, at: new Date(c.at) } : null
+  } catch {
+    return null
+  }
 }
 
-function ChartSkeleton({ height = 'h-48' }) {
-  return <Skeleton className={`w-full ${height}`} />
+function Skeleton({ className = '' }) {
+  return <div className={`animate-pulse rounded-lg bg-slate-100 ${className}`} />
 }
 
 function SectionLabel({ children }) {
@@ -44,47 +51,60 @@ function SectionLabel({ children }) {
 }
 
 export default function AdminDashboard() {
-  const [s, setS] = useState(null)
+  const cached = readCache()
+  const [s, setS] = useState(cached?.data ?? null)
+  const [updatedAt, setUpdatedAt] = useState(cached?.at ?? null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
-  const [updatedAt, setUpdatedAt] = useState(null)
+  const [slow, setSlow] = useState(false)
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (force = false) => {
     setLoading(true)
     setError('')
+    setSlow(false)
+    const timer = setTimeout(() => setSlow(true), 4000)
     try {
-      setS((await api.get('/api/admin/stats')).data)
-      setUpdatedAt(new Date())
+      const { data } = await api.get('/api/admin/stats', {
+        params: force ? { refresh: true } : undefined,
+      })
+      const now = new Date()
+      setS(data)
+      setUpdatedAt(now)
+      try {
+        sessionStorage.setItem(CACHE_KEY, JSON.stringify({ at: now.toISOString(), data }))
+      } catch {
+        /* storage unavailable, ignore */
+      }
     } catch (e) {
       setError(errMsg(e, 'Could not load dashboard data.'))
     } finally {
+      clearTimeout(timer)
+      setSlow(false)
       setLoading(false)
     }
   }, [])
 
   useEffect(() => {
-    load()
+    load(false)
   }, [load])
 
-  const v = (key) => (s ? s[key] ?? 0 : '-')
-
   const cards = [
-    ['Total System Users', 'total_users', Users],
-    ['Active Clerks', 'active_clerks', UserCheck],
-    ['Supervisors', 'supervisors', ShieldCheck],
-    ['Registered Students', 'total_registered', GraduationCap],
-    ['Approved Voters', 'approved', BadgeCheck],
-    ['Pending Reviews', 'pending_review', Clock],
-    ['Flagged Registrations', 'flagged', Flag],
-    ['Ballots Issued', 'ballot_issued', Vote],
+    ['Total System Users', 'total_users', Users, 'brand'],
+    ['Active Clerks', 'active_clerks', UserCheck, 'green'],
+    ['Supervisors', 'supervisors', ShieldCheck, 'brand'],
+    ['Registered Students', 'total_registered', GraduationCap, 'green'],
+    ['Approved Voters', 'approved', BadgeCheck, 'green'],
+    ['Pending Reviews', 'pending_review', Clock, 'amber'],
+    ['Flagged Registrations', 'flagged', Flag, 'rose'],
+    ['Ballots Issued', 'ballot_issued', Vote, 'brand'],
   ]
 
   const statusData = s
     ? [
-        { label: 'Ballot issued', value: s.ballot_issued, color: '#1d4ed8' },
-        { label: 'Approved, awaiting ballot', value: s.approved_awaiting_ballot, color: '#10b981' },
+        { label: 'Ballot issued', value: s.ballot_issued, color: '#6d28d9' },
+        { label: 'Approved, awaiting ballot', value: s.approved_awaiting_ballot, color: '#16a34a' },
         { label: 'Pending supervisor review', value: s.pending_review, color: '#f59e0b' },
-        { label: 'Rejected', value: s.rejected, color: '#f43f5e' },
+        { label: 'Rejected', value: s.rejected, color: '#e11d48' },
         {
           label: 'New / unverified',
           value: Math.max(0, s.total_registered - s.approved - s.pending_review - s.rejected),
@@ -95,9 +115,9 @@ export default function AdminDashboard() {
 
   const roleData = s
     ? [
-        { label: 'Clerks', value: s.clerks, color: '#1d4ed8' },
-        { label: 'Supervisors', value: s.supervisors, color: '#0ea5e9' },
-        { label: 'Administrators', value: s.admins, color: '#8b5cf6' },
+        { label: 'Clerks', value: s.clerks, color: '#6d28d9' },
+        { label: 'Supervisors', value: s.supervisors, color: '#16a34a' },
+        { label: 'Administrators', value: s.admins, color: '#7f1d1d' },
       ]
     : []
 
@@ -122,15 +142,28 @@ export default function AdminDashboard() {
             </span>
           )}
           <button
-            onClick={load}
+            onClick={() => load(true)}
             disabled={loading}
-            className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 shadow-sm transition hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-blue-500/30 disabled:cursor-not-allowed disabled:opacity-60"
+            className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 shadow-sm transition hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-brand-600/30 disabled:cursor-not-allowed disabled:opacity-60"
           >
             <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
             {loading ? 'Refreshing' : 'Refresh'}
           </button>
         </div>
       </div>
+
+      {/* Server waking up notice */}
+      {loading && slow && (
+        <div className="mb-6 flex items-start gap-3 rounded-xl border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-900">
+          <Server size={18} className="mt-0.5 shrink-0 animate-pulse" />
+          <div>
+            <p className="font-semibold">The server is waking up</p>
+            <p className="text-brand-800/80">
+              This can take up to a minute after a period of inactivity. Your data will appear automatically.
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Error */}
       {error && (
@@ -141,7 +174,7 @@ export default function AdminDashboard() {
             <p className="text-rose-700">{error}</p>
           </div>
           <button
-            onClick={load}
+            onClick={() => load(true)}
             className="rounded-md border border-rose-200 bg-white px-3 py-1 text-xs font-medium text-rose-700 hover:bg-rose-100"
           >
             Retry
@@ -156,7 +189,7 @@ export default function AdminDashboard() {
         s?.election && (
           <div className="mb-8 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white px-6 py-5 shadow-sm">
             <div className="flex items-center gap-4">
-              <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-blue-50 text-blue-700">
+              <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-brand-50 text-brand-700">
                 <Landmark size={22} />
               </div>
               <div>
@@ -187,8 +220,8 @@ export default function AdminDashboard() {
       {/* Key figures */}
       <SectionLabel>Key figures</SectionLabel>
       <div className="mb-8 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {cards.map(([title, key, Icon]) => (
-          <StatCard key={key} title={title} value={v(key)} icon={Icon} />
+        {cards.map(([title, key, Icon, tone]) => (
+          <StatCard key={key} title={title} value={s?.[key] ?? 0} icon={Icon} tone={tone} loading={!s} />
         ))}
       </div>
 
@@ -204,21 +237,17 @@ export default function AdminDashboard() {
             <TrendChart
               labels={s.trend.labels}
               series={[
-                { name: 'Registered', color: '#1d4ed8', values: s.trend.registered },
-                { name: 'Ballots issued', color: '#10b981', values: s.trend.issued },
+                { name: 'Registered', color: '#6d28d9', values: s.trend.registered },
+                { name: 'Ballots issued', color: '#16a34a', values: s.trend.issued },
               ]}
             />
           ) : (
-            <ChartSkeleton height="h-56" />
+            <Skeleton className="h-56 w-full" />
           )}
         </ChartCard>
 
         <ChartCard title="Voter status" subtitle="All registered students">
-          {s ? (
-            <DonutChart data={statusData} centerLabel="students" />
-          ) : (
-            <ChartSkeleton height="h-56" />
-          )}
+          {s ? <DonutChart data={statusData} centerLabel="students" /> : <Skeleton className="h-56 w-full" />}
         </ChartCard>
       </div>
 
@@ -227,17 +256,17 @@ export default function AdminDashboard() {
       <div className="mb-8 grid gap-6 lg:grid-cols-3">
         <ChartCard title="Top institutions" subtitle="Students registered (typed by clerks)">
           {s ? (
-            <BarList items={s.by_institution} color="#1d4ed8" empty="No registrations yet." />
+            <BarList items={s.by_institution} color="#6d28d9" empty="No registrations yet." />
           ) : (
-            <ChartSkeleton />
+            <Skeleton className="h-48 w-full" />
           )}
         </ChartCard>
 
         <ChartCard title="Top sub-counties" subtitle="Students registered (typed by clerks)">
           {s ? (
-            <BarList items={s.by_sub_county} color="#0ea5e9" empty="No registrations yet." />
+            <BarList items={s.by_sub_county} color="#16a34a" empty="No registrations yet." />
           ) : (
-            <ChartSkeleton />
+            <Skeleton className="h-48 w-full" />
           )}
         </ChartCard>
 
@@ -245,11 +274,7 @@ export default function AdminDashboard() {
           title="System users by role"
           subtitle={s ? `${s.users_active} of ${s.total_users} active` : ''}
         >
-          {s ? (
-            <DonutChart data={roleData} centerLabel="users" size={150} />
-          ) : (
-            <ChartSkeleton />
-          )}
+          {s ? <DonutChart data={roleData} centerLabel="users" size={150} /> : <Skeleton className="h-48 w-full" />}
         </ChartCard>
       </div>
 
@@ -267,13 +292,11 @@ export default function AdminDashboard() {
             {s.recent_activity.map((a) => (
               <li key={a.id} className="flex items-center justify-between gap-4 py-3">
                 <div className="flex min-w-0 items-center gap-3">
-                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-500">
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-600">
                     <Activity size={15} />
                   </div>
                   <div className="min-w-0">
-                    <p className="truncate text-sm font-medium text-slate-800">
-                      {pretty(a.action)}
-                    </p>
+                    <p className="truncate text-sm font-medium text-slate-800">{pretty(a.action)}</p>
                     <p className="truncate text-xs text-slate-500">
                       By {a.username || 'system'}
                       {a.reason ? `  -  ${a.reason}` : ''}

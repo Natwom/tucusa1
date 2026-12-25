@@ -1,16 +1,16 @@
 import logging
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.middleware.gzip import GZipMiddleware
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.config import settings
 from app.core.security import hash_password
 from app.database.session import SessionLocal
 from app.models import Role, User
-from app.api.routes import auth, admin, clerk, supervisor, reports, voters
+from app.api.routes import auth, admin, clerk, supervisor, reports
 
 log = logging.getLogger("tucusa")
 
@@ -29,19 +29,20 @@ def seed_defaults():
                 db.add(Role(name=name, description=desc))
         db.flush()
 
-        super_role = db.query(Role).filter(Role.name == "SUPER_ADMIN").first()
-        has_admin = db.query(User).filter(User.role_id == super_role.id).first()
-
+        has_admin = (db.query(User).join(Role, User.role_id == Role.id)
+                     .filter(Role.name == "SUPER_ADMIN").first())
         if not has_admin:
-            if len(settings.ADMIN_PASSWORD) < 12:
-                log.error("No super admin exists and ADMIN_PASSWORD is missing or "
-                          "shorter than 12 characters. Skipping admin creation.")
+            username = os.getenv("ADMIN_USERNAME", "admin").strip().lower()
+            password = os.getenv("ADMIN_PASSWORD", "")
+            full_name = os.getenv("ADMIN_FULL_NAME", "System Administrator")
+            if len(password) < 12:
+                log.error("No SUPER_ADMIN exists and ADMIN_PASSWORD is missing or shorter than "
+                          "12 characters. No admin was created.")
             else:
-                db.add(User(full_name="System Administrator",
-                            username=settings.ADMIN_USERNAME,
-                            password_hash=hash_password(settings.ADMIN_PASSWORD),
-                            role_id=super_role.id, is_active=True))
-                log.warning("Initial super admin '%s' created.", settings.ADMIN_USERNAME)
+                role = db.query(Role).filter(Role.name == "SUPER_ADMIN").first()
+                db.add(User(full_name=full_name, username=username,
+                            password_hash=hash_password(password), role_id=role.id, is_active=True))
+                log.warning("SUPER_ADMIN '%s' created from environment variables.", username)
         db.commit()
     except SQLAlchemyError:
         db.rollback()
@@ -60,29 +61,13 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="TUCUSA Voter Verification & Ballot Issuance System",
               version="1.0.0", lifespan=lifespan)
 
-
-def _parse_origins(raw: str) -> list[str]:
-    # Browsers send the Origin header without a trailing slash, so strip it.
-    return [o.strip().rstrip("/") for o in (raw or "").split(",") if o.strip()]
-
-
-ALLOWED_ORIGINS = _parse_origins(settings.CORS_ORIGINS)
-log.warning("CORS allowed origins: %s", ALLOWED_ORIGINS)
-
-# Added first so CORS (added next) stays the outermost layer.
-app.add_middleware(GZipMiddleware, minimum_size=1000)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=ALLOWED_ORIGINS,
+    allow_origins=[o.strip() for o in settings.CORS_ORIGINS.split(",") if o.strip()],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-
-@app.get("/")
-def root():
-    return {"status": "ok", "service": "TUCUSA API"}
 
 
 @app.get("/health")
@@ -95,4 +80,3 @@ app.include_router(admin.router)
 app.include_router(clerk.router)
 app.include_router(supervisor.router)
 app.include_router(reports.router)
-app.include_router(voters.router)
