@@ -1,6 +1,8 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator, model_validator
 from typing import Optional, List
 from datetime import datetime
+
+from app.core.hardening import check_password
 
 
 class Token(BaseModel):
@@ -19,8 +21,13 @@ class UserCreate(BaseModel):
     full_name: str
     username: str = Field(min_length=3, max_length=50)
     email: Optional[str] = None
-    password: str = Field(min_length=8)
+    password: str = Field(min_length=10, max_length=128)
     role: str  # SUPER_ADMIN | ELECTION_SUPERVISOR | CLERK
+
+    @model_validator(mode="after")
+    def _strong_password(self):
+        check_password(self.password, self.username)
+        return self
 
 
 class UserOut(BaseModel):
@@ -124,7 +131,12 @@ class ReissueRequest(BaseModel):
 
 
 class PasswordReset(BaseModel):
-    new_password: str = Field(min_length=8)
+    new_password: str = Field(min_length=10, max_length=128)
+
+    @field_validator("new_password")
+    @classmethod
+    def _strong_password(cls, v):
+        return check_password(v)
 
 
 class AuditLogOut(BaseModel):

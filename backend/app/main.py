@@ -14,6 +14,10 @@ from app.api.routes import auth, admin, clerk, supervisor, reports, voters
 
 log = logging.getLogger("tucusa")
 
+# The interactive docs and the API map are on locally, and off on Render unless you set ENABLE_DOCS=1.
+ON_RENDER = bool(os.getenv("RENDER"))
+DOCS_ENABLED = (not ON_RENDER) or os.getenv("ENABLE_DOCS") == "1"
+
 ROLES = [
     ("SUPER_ADMIN", "System administrator"),
     ("ELECTION_SUPERVISOR", "Election oversight"),
@@ -58,16 +62,39 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="TUCUSA Voter Verification & Ballot Issuance System",
-              version="1.0.0", lifespan=lifespan)
+app = FastAPI(
+    title="TUCUSA Voter Verification & Ballot Issuance System",
+    version="1.0.0",
+    lifespan=lifespan,
+    docs_url="/docs" if DOCS_ENABLED else None,
+    redoc_url="/redoc" if DOCS_ENABLED else None,
+    openapi_url="/openapi.json" if DOCS_ENABLED else None,
+)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[o.strip() for o in settings.CORS_ORIGINS.split(",") if o.strip()],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=[o.strip().rstrip("/") for o in settings.CORS_ORIGINS.split(",") if o.strip()],
+    allow_credentials=False,  # the app signs in with a Bearer header, not cookies
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
+    max_age=600,
 )
+
+
+@app.middleware("http")
+async def security_headers(request, call_next):
+    response = await call_next(request)
+    h = response.headers
+    h["X-Content-Type-Options"] = "nosniff"
+    h["X-Frame-Options"] = "DENY"
+    h["Referrer-Policy"] = "no-referrer"
+    h["Permissions-Policy"] = "geolocation=(), camera=(), microphone=()"
+    h["Cache-Control"] = "no-store"  # voter data must not be kept in browser or proxy caches
+    if ON_RENDER:
+        h["Strict-Transport-Security"] = "max-age=31536000"
+    if not DOCS_ENABLED:
+        h["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'"
+    return response
 
 
 @app.get("/health")

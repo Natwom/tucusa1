@@ -3,6 +3,7 @@ from fastapi.security import OAuth2PasswordBearer
 from jose import JWTError
 from sqlalchemy.orm import Session
 from app.database.session import get_db
+from app.core.hardening import password_version
 from app.core.security import decode_token
 from app.models import User, Role
 
@@ -19,6 +20,9 @@ def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(
         raise cred_err
     user = db.get(User, user_id)
     if not user or not user.is_active:
+        raise cred_err
+    # A changed or reset password invalidates every token issued before the change.
+    if payload.get("pv") != password_version(user.password_hash):
         raise cred_err
     return user
 

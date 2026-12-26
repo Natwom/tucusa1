@@ -1,8 +1,10 @@
-import { createContext, useContext, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import api from '../api/client'
 
 const AuthContext = createContext(null)
 export const useAuth = () => useContext(AuthContext)
+
+const IDLE_LIMIT_MS = 30 * 60 * 1000 // sign out after 30 minutes without activity
 
 // Reads the "exp" claim from a JWT locally (no network call).
 function tokenExpiry(token) {
@@ -35,18 +37,20 @@ function readStoredUser() {
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(readStoredUser)
+  const lastActivity = useRef(Date.now())
 
   const login = async (username, password) => {
     const res = await api.post('/api/auth/login', { username, password })
     const u = { token: res.data.access_token, role: res.data.role, full_name: res.data.full_name }
     localStorage.setItem('tucusa_token', u.token)
     localStorage.setItem('tucusa_user', JSON.stringify(u))
+    lastActivity.current = Date.now()
     setUser(u)
     return u
   }
 
-  const logout = async () => {
-    const token = user?.token
+  const logout = useCallback(async () => {
+    const token = localStorage.getItem('tucusa_token')
     // Clear locally first so logout is instant even if the server is slow.
     localStorage.clear()
     sessionStorage.clear()
@@ -56,7 +60,33 @@ export function AuthProvider({ children }) {
         /* session already gone */
       })
     }
-  }
+  }, [])
+
+  // Idle sign-out: protects shared computers at polling stations.
+  useEffect(() => {
+    if (!user) return undefined
+    const mark = () => { lastActivity.current = Date.now() }
+    const events = ['mousemove', 'keydown', 'click', 'scroll', 'touchstart']
+    events.forEach((e) => window.addEventListener(e, mark, { passive: true }))
+    const timer = setInterval(() => {
+      if (Date.now() - lastActivity.current > IDLE_LIMIT_MS) logout()
+    }, 30000)
+    return () => {
+      clearInterval(timer)
+      events.forEach((e) => window.removeEventListener(e, mark))
+    }
+  }, [user, logout])
+
+  // Signing out in one tab signs out every other open tab.
+  useEffect(() => {
+    const onStorage = (e) => {
+      if ((e.key === null || e.key === 'tucusa_user') && !localStorage.getItem('tucusa_user')) {
+        setUser(null)
+      }
+    }
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
+  }, [])
 
   return <AuthContext.Provider value={{ user, login, logout }}>{children}</AuthContext.Provider>
 }
