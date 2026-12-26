@@ -10,7 +10,7 @@ from app.core.config import settings
 from app.core.security import hash_password
 from app.database.session import SessionLocal
 from app.models import Role, User
-from app.api.routes import auth, admin, clerk, supervisor, reports
+from app.api.routes import auth, admin, clerk, supervisor, reports, voters
 
 log = logging.getLogger("tucusa")
 
@@ -75,8 +75,15 @@ def health():
     return {"status": "ok"}
 
 
+@app.get("/api/admin/health")
+def admin_health():
+    """Public wake-up ping. The frontend client.js calls this URL on page load."""
+    return {"status": "ok"}
+
+
 app.include_router(auth.router)
 app.include_router(admin.router)
 app.include_router(clerk.router)
 app.include_router(supervisor.router)
 app.include_router(reports.router)
+app.include_router(voters.router)

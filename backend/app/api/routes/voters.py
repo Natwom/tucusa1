@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 from app.database.session import get_db
 from app.models import User, Voter
 from app.permissions.dependencies import require_role
-from app.services.voter_service import voter_to_out
+from app.services.voter_service import voters_to_out
 
 router = APIRouter(prefix="/api/voters", tags=["voters"])
 staff_view = require_role("SUPER_ADMIN", "ELECTION_SUPERVISOR")
@@ -46,5 +46,7 @@ def list_registered_voters(
     total = query.count()
     rows = (query.order_by(Voter.created_at.desc(), Voter.id.desc())
             .offset(offset).limit(limit).all())
+
+    # one batch of lookups for the whole page, instead of several queries per voter
     return {"total": total, "counts": counts,
-            "items": [voter_to_out(db, v, include_conflict=True) for v in rows]}
+            "items": voters_to_out(db, rows, include_conflict=True)}
